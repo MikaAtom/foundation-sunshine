@@ -32,6 +32,7 @@
 #include "nvhttp.h"
 #include "public_address.h"
 #include "rtsp.h"
+#include "streaming/lan_peer.h"
 #include "streaming/bitrate.h"
 #include "utility.h"
 
@@ -531,6 +532,7 @@ namespace config {
     64 * 1024,  // video_pacing_threshold (protect small-queue paths from large frame bursts)
     true,  // video_session_fps_pacing (a 60 fps session on a faster shared capture encodes 60 fps)
     false,  // video_pacing_lan_exempt (pace LAN peers too, as before)
+    {},  // video_pacing_lan_cidrs (empty: the private-range rule of src/streaming/lan_peer.h)
   };
 
   audio_t audio {
@@ -1477,6 +1479,25 @@ namespace config {
     int_between_f(vars, "video_pacing_threshold", video.video_pacing_threshold, { 0, 16 * 1024 * 1024 });
     bool_f(vars, "video_session_fps_pacing", video.video_session_fps_pacing);
     bool_f(vars, "video_pacing_lan_exempt", video.video_pacing_lan_exempt);
+    {
+      std::string lan_cidrs;
+      string_f(vars, "video_pacing_lan_cidrs", lan_cidrs);
+      std::vector<std::string> errors;
+      video.video_pacing_lan_cidrs = streaming::parse_cidr_list(lan_cidrs, &errors);
+      for (const auto &error : errors) {
+        BOOST_LOG(warning) << "config: ignoring video_pacing_lan_cidrs entry ["sv << error << "], expected an IPv4/IPv6 CIDR such as 192.168.1.0/24"sv;
+      }
+      if (video.video_pacing_lan_exempt) {
+        std::string networks;
+        for (const auto &cidr : video.video_pacing_lan_cidrs) {
+          if (!networks.empty()) networks += ", "sv;
+          networks += streaming::format_cidr(cidr);
+        }
+        BOOST_LOG(info) << "config: video_pacing_lan_exempt: unpaced peers are "sv
+                        << (networks.empty() ? "loopback, private (RFC 1918, ULA except Tailscale) and link-local addresses"s :
+                                               "loopback and "s + networks);
+      }
+    }
     bool_f(vars, "vdd_keep_enabled", video.vdd_keep_enabled);
     bool_f(vars, "vdd_headless_create", video.vdd_headless_create_enabled);
     bool_f(vars, "vdd_reuse", video.vdd_reuse);

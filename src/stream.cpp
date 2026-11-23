@@ -3684,26 +3684,23 @@ namespace stream {
     session->measured_bitrate.add_bytes(bytes, now > 0 ? static_cast<std::uint64_t>(now) : 0);
   }
 
-  /// Whether `peer` is on the host's LAN for `video_pacing_lan_exempt` (src/streaming/lan_peer.h).
+  /**
+   * @brief Whether `peer` is exempt from frame pacing under `video_pacing_lan_exempt` (src/streaming/lan_peer.h):
+   *        loopback, and the networks of `video_pacing_lan_cidrs` or, without them, the private ranges.
+   *
+   * Only the peer address is used: it is known when the session starts, unlike the host address of the control
+   * connection (session->localAddress), which the control thread fills in later.
+   */
   static bool
-  is_lan_video_peer(boost::asio::ip::address peer, boost::asio::ip::address local) {
-    peer = net::normalize_address(peer);
-    local = net::normalize_address(local);
+  is_pacing_exempt_video_peer(const boost::asio::ip::address &peer) {
     if (peer.is_v4()) {
-      return streaming::is_lan_ipv4_peer(peer.to_v4().to_uint(), local.is_v4() && !local.is_unspecified() ? local.to_v4().to_uint() : 0);
+      return streaming::is_pacing_exempt_ipv4_peer(peer.to_v4().to_uint(), config::video.video_pacing_lan_cidrs);
     }
-    const auto to_array = [](const boost::asio::ip::address_v6 &address) {
-      const auto bytes = address.to_bytes();
-      streaming::ipv6_bytes_t array {};
-      std::copy(bytes.begin(), bytes.end(), array.begin());
-      return array;
-    };
-    const auto peer_array = to_array(peer.to_v6());
-    if (!local.is_v6() || local.is_unspecified()) {
-      return streaming::is_lan_ipv6_peer(peer_array, nullptr);
-    }
-    const auto local_array = to_array(local.to_v6());
-    return streaming::is_lan_ipv6_peer(peer_array, &local_array);
+    const auto bytes = peer.to_v6().to_bytes();
+    streaming::ipv6_bytes_t array {};
+    std::copy(bytes.begin(), bytes.end(), array.begin());
+    // An IPv4-mapped peer is judged by its IPv4 address.
+    return streaming::is_pacing_exempt_ipv6_peer(array, config::video.video_pacing_lan_cidrs);
   }
 
   /**
@@ -3714,7 +3711,7 @@ namespace stream {
    *        All sessions send on the shared video socket; concurrent sends on one UDP socket are safe.
    */
   void
-  videoSendThread(session_t *session) {
+  videoSendThread(session_t *session, bool lan_pacing_exempt) {
     auto shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
     auto packets = session->video.packets;
     auto &sock = session->broadcast_ref->video_sock;
@@ -3740,10 +3737,8 @@ namespace stream {
 
     streaming::video_pacer_t video_pacer;
 
-    // video_pacing_lan_exempt: no frame pacing for a peer on the host's LAN. The peer address is fixed for the session
-    // (an endpoint refresh only changes the port).
-    const bool lan_pacing_exempt = config::video.video_pacing_lan_exempt &&
-                                   is_lan_video_peer(session->video.peer.address(), session->localAddress);
+    // lan_pacing_exempt (video_pacing_lan_exempt): no frame pacing for a peer on the host's LAN, decided by
+    // session::start() from the peer address before this thread started.
     BOOST_LOG(info) << "Video send thread started for session "sv << session->launch_session_id
                     << (lan_pacing_exempt ? " (LAN peer: frame pacing off)"sv : ""sv);
 
@@ -5143,7 +5138,10 @@ namespace stream {
         // The session holds its packet queue for its whole life, so the encoder (video::capture looks the queue up on
         // the session's mail) and the send thread share it. The send thread starts first: it only waits on the queue.
         session.video.packets = session.mail->queue<video::packet_t>(mail::video_session_packets);
-        session.videoSendThread = std::thread { videoSendThread, &session };
+        // The peer address is fixed for the session (an endpoint refresh only changes the port): decide the LAN pacing
+        // exemption here, from the immutable address, so the send thread reads no field another thread writes.
+        const bool lan_pacing_exempt = config::video.video_pacing_lan_exempt && is_pacing_exempt_video_peer(addr);
+        session.videoSendThread = std::thread { videoSendThread, &session, lan_pacing_exempt };
         session.audioThread = std::thread { audioThread, &session };
         session.videoThread = std::thread { videoThread, &session };
       }

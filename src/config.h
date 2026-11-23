@@ -21,6 +21,7 @@
 
 #include "nvenc/nvenc_config.h"
 #include "config_session_binding.h"
+#include "streaming/lan_peer.h"
 
 namespace config {
   // track modified config options
@@ -141,7 +142,11 @@ namespace config {
     bool dynamic_resolution_follow_display;  // If true, follow mid-stream host display resolution changes and notify client via extension; if false, keep initial stream resolution and let scaler handle changes (compatible with legacy clients like PSVita Moonlight that don't implement the extension)
     int video_pacing_threshold;  // Minimum encoded frame size in bytes for UDP pacing; 0 disables the additional pacing path
     bool video_session_fps_pacing;  // Pace each session's encoder to its own frame rate when the shared capture runs faster
-    bool video_pacing_lan_exempt;  // Skip video frame pacing for LAN peers (private, link-local, loopback or same-subnet)
+    bool video_pacing_lan_exempt;  // Skip video frame pacing for LAN peers (see video_pacing_lan_cidrs)
+    // With video_pacing_lan_exempt: when not empty, only loopback and peers inside these networks are LAN (e.g.
+    // 192.168.31.0/24, so a VPN peer in other private space stays paced); when empty, loopback, RFC 1918, ULA except
+    // Tailscale's fd7a:115c:a1e0::/48, and link-local addresses are (src/streaming/lan_peer.h).
+    std::vector<streaming::ip_cidr_t> video_pacing_lan_cidrs;
   };
 
   struct audio_t {
