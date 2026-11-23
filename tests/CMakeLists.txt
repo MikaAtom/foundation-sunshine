@@ -212,6 +212,16 @@ target_link_libraries(video_idle_policy_unit_tests PRIVATE gtest_main sunshine_p
 set_target_properties(video_idle_policy_unit_tests PROPERTIES CXX_STANDARD 23)
 add_test(NAME video_idle_policy_unit_tests COMMAND video_idle_policy_unit_tests)
 
+# Per-session NVENC profiles and the frame budget guard: SDK-independent sources, no host objects needed.
+add_executable(nvenc_session_profile_unit_tests
+        ${CMAKE_SOURCE_DIR}/src/nvenc/frame_budget.cpp
+        ${CMAKE_SOURCE_DIR}/src/nvenc/session_profile.cpp
+        ${CMAKE_SOURCE_DIR}/tests/unit/test_nvenc_session_profile.cpp)
+target_include_directories(nvenc_session_profile_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(nvenc_session_profile_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
+set_target_properties(nvenc_session_profile_unit_tests PROPERTIES CXX_STANDARD 23)
+add_test(NAME nvenc_session_profile_unit_tests COMMAND nvenc_session_profile_unit_tests)
+
 add_executable(video_pacing_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_video_pacing.cpp)
 target_include_directories(video_pacing_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
 target_link_libraries(video_pacing_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
@@ -1656,6 +1666,7 @@ list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/usbip/external_readonly_
         ${CMAKE_SOURCE_DIR}/tests/unit/test_tray_state.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_uac1_microphone.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_video_probe.cpp
+        ${CMAKE_SOURCE_DIR}/tests/unit/test_nvenc_session_profile.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_virtual_touchscreen_device.cpp
         # test_amf_rate_control pulls boost headers transitively via src/video.h;
         # it runs in its own Windows-only target, not the aggregate.

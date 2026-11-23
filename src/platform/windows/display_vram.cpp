@@ -33,6 +33,7 @@ extern "C" {
 #include "pre_encode_filter.h"
 #include "src/config.h"
 #include "src/logging.h"
+#include "src/nvenc/session_profile.h"
 #include "src/nvenc/win/nvenc_dynamic_factory.h"
 #include "src/amf/amf_d3d11.h"
 #include "src/amf/amf_vpe_d3d11.h"
@@ -3523,6 +3524,12 @@ namespace platf::dxgi {
 
       hdr_luminance_analysis_available = false;
       auto nvenc_config = config::video.nv;
+      // Per-session profile (src/nvenc/session_profile.h): a matching nvenc_preset_override rule or the
+      // lighter secondary settings for small spectator sessions. Primary sessions keep the global
+      // settings untouched. Probes test the configured settings as they are.
+      if (!is_probe) {
+        ::nvenc::apply_session_profile(nvenc_config, client_config.width, client_config.height, client_config.get_effective_framerate());
+      }
       // The block-linear array input is experimental: it has stalled encoder
       // probing on some drivers and a wedged probe delays every stream start.
       // Probe the known-good pitch-linear path; only real sessions opt in.

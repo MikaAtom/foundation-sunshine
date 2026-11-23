@@ -28,6 +28,7 @@
 #include "hdr/calibration.h"
 #include "logging.h"
 #include "nat_discovery.h"
+#include "nvenc/session_profile.h"
 #include "nvhttp.h"
 #include "public_address.h"
 #include "rtsp.h"
@@ -1248,6 +1249,24 @@ namespace config {
 
     int_between_f(vars, "nvenc_preset", video.nv.quality_preset, { 1, 7 });
     bool_f(vars, "nvenc_frame_budget_guard", video.nv.frame_budget_guard);
+    // Per-session NVENC profiles (src/nvenc/session_profile.h): lighter settings for small spectator
+    // sessions, and per-mode preset overrides that bypass the frame budget guard.
+    int_between_f(vars, "nvenc_secondary_max_pixels", video.nv.secondary_max_pixels, { 0, 7680 * 4320 * 4 });
+    int_between_f(vars, "nvenc_secondary_preset", video.nv.secondary_preset, { 1, 7 });
+    generic_f(vars, "nvenc_secondary_twopass", video.nv.secondary_two_pass, nv::twopass_from_view);
+    bool_f(vars, "nvenc_secondary_spatial_aq", video.nv.secondary_spatial_aq);
+    {
+      std::string preset_override;
+      string_f(vars, "nvenc_preset_override", preset_override);
+      std::vector<std::string> errors;
+      video.nv.preset_overrides = nvenc::parse_preset_overrides(preset_override, &errors);
+      for (const auto &error : errors) {
+        BOOST_LOG(warning) << "config: ignoring nvenc_preset_override rule "sv << error;
+      }
+      for (const auto &rule : video.nv.preset_overrides) {
+        BOOST_LOG(info) << "config: nvenc_preset_override rule "sv << nvenc::format_preset_override(rule);
+      }
+    }
     int_between_f(vars, "nvenc_vbv_increase", video.nv.vbv_percentage_increase, { 0, 400 });
     bool_f(vars, "nvenc_spatial_aq", video.nv.adaptive_quantization);
     generic_f(vars, "nvenc_twopass", video.nv.two_pass, nv::twopass_from_view);

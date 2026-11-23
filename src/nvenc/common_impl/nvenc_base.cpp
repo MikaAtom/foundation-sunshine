@@ -7,6 +7,7 @@
 #include "nvenc_utils.h"
 
 #include "../frame_budget.h"
+#include "../session_profile.h"
 
 #include "src/utility.h"
 
@@ -254,7 +255,18 @@ namespace nvenc {
       encoder_params.height,
       client_config.get_effective_framerate(),
       budget_engines,
-      config.frame_budget_guard);
+      // A matching nvenc_preset_override rule chose this preset for this exact mode on purpose.
+      config.frame_budget_guard && !config.bypass_frame_budget_guard);
+    if (!is_probe) {
+      auto f = stat_trackers::two_digits_after_decimal();
+      BOOST_LOG(info) << "NvEnc: session profile " << nvenc::describe_session_profile(config)
+                      << " (" << encoder_params.width << "x" << encoder_params.height << "@"
+                      << f % client_config.get_effective_framerate() << "fps"
+                      << ", budget " << f % budget_verdict.budget_ms << "ms"
+                      << ", P" << budget_verdict.configured_preset << " est " << f % budget_verdict.configured_estimated_ms << "ms"
+                      << (budget_verdict.budget_exceeded_at_floor ? ", even P1 exceeds budget" : "")
+                      << ")";
+    }
     if (budget_verdict.clamped) {
       auto f = stat_trackers::two_digits_after_decimal();
       BOOST_LOG(warning) << "NvEnc: frame budget guard clamped preset P" << budget_verdict.configured_preset
@@ -265,7 +277,7 @@ namespace nvenc {
                          << ", P" << budget_verdict.configured_preset << " est " << f % budget_verdict.configured_estimated_ms << "ms"
                          << (budget_verdict.num_engines > 1 ? ", multi-NVENC" : "")
                          << (budget_verdict.budget_exceeded_at_floor ? ", even P1 exceeds budget" : "")
-                         << "). Disable nvenc_frame_budget_guard to override";
+                         << "). Disable nvenc_frame_budget_guard or add an nvenc_preset_override rule for this mode to override";
     }
 
     init_params.presetGUID = quality_preset_guid_from_number(budget_verdict.effective_preset);
@@ -747,6 +759,7 @@ namespace nvenc {
       if (enc_config.rcParams.enableMinQP) extra += " qpmin=" + std::to_string(enc_config.rcParams.minQP.qpInterP);
       if (config.insert_filler_data) extra += " filler-data";
       if (budget_verdict.clamped) extra += " frame-budget:P" + std::to_string(budget_verdict.configured_preset);
+      if (config.session_profile != nvenc_session_profile::primary) extra += std::string { " profile:" } + nvenc::session_profile_name(config.session_profile);
 
       BOOST_LOG(info) << "NvEnc: created encoder v" << NVENC_INT_VERSION << " "
                       << video_format_string << quality_preset_string_from_guid(init_params.presetGUID) << extra;

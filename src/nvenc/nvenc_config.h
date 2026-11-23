@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace nvenc {
 
@@ -65,6 +66,28 @@ namespace nvenc {
   enum class nvenc_rate_control_mode {
     cbr,  ///< Constant Bitrate - fixed bitrate, best for low latency streaming
     vbr,  ///< Variable Bitrate - variable bitrate, better quality for complex scenes
+  };
+
+  /**
+   * @brief Which per-session NVENC profile shaped the encoder settings of a session
+   *        (resolved by apply_session_profile(), see session_profile.h).
+   */
+  enum class nvenc_session_profile {
+    primary,  ///< Global NVENC settings, untouched
+    secondary,  ///< Lighter settings for small (spectator) sessions: `nvenc_secondary_*`
+    override_rule,  ///< A matching `nvenc_preset_override` rule; the frame budget guard is bypassed
+  };
+
+  /**
+   * @brief One `nvenc_preset_override` rule: `WxH@FPS:P[:twopass[:aq]]`.
+   */
+  struct nvenc_preset_override_rule {
+    int width = 0;
+    int height = 0;
+    int fps = 0;  ///< Compared with the session's effective framerate rounded to the nearest integer
+    int preset = 4;  ///< 1-7
+    std::optional<nvenc_two_pass> two_pass;  ///< Unset keeps the global `nvenc_twopass`
+    std::optional<bool> spatial_aq;  ///< Unset keeps the global `nvenc_spatial_aq`
   };
 
   /**
@@ -138,6 +161,23 @@ namespace nvenc {
     // not fit within a fixed fraction of the frame interval (e.g. 4K120 clamps P4
     // down to P2/P1). Applies to the configured preset whatever its origin.
     bool frame_budget_guard = true;
+
+    // Per-session profiles (see session_profile.h). A session whose encode size is at most
+    // secondary_max_pixels (0 disables) is encoded with the lighter secondary settings, so
+    // spectator streams leave the single NVENC engine to the primary stream.
+    int secondary_max_pixels = 0;
+    int secondary_preset = 1;
+    nvenc_two_pass secondary_two_pass = nvenc_two_pass::disabled;
+    bool secondary_spatial_aq = false;
+
+    // Per-mode overrides (`nvenc_preset_override`). The first rule matching the session's
+    // WxH@FPS sets its preset (and optionally two-pass / spatial AQ) and bypasses the frame
+    // budget guard for that session.
+    std::vector<nvenc_preset_override_rule> preset_overrides;
+
+    // Resolved per session by apply_session_profile(); the global configuration keeps the defaults.
+    nvenc_session_profile session_profile = nvenc_session_profile::primary;
+    bool bypass_frame_budget_guard = false;
   };
 
 }  // namespace nvenc
