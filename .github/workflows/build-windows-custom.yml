@@ -52,6 +52,16 @@ jobs:
             ccache-custom-${{ github.ref_name }}-
             ccache-custom-
 
+      # The GUI tray build requires the Panel bundle at configure time (cmake/packaging/common.cmake). Fetch the pinned,
+      # hash-verified bundle the same way main.yml does instead of FetchGUI's "latest".
+      - name: Fetch pinned installer inputs
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $dest = "$env:RUNNER_TEMP/installer-inputs/pinned"
+          ./scripts/fetch-installer-inputs.ps1 -Destination $dest
+          "GUI_BUNDLE_DIR=$dest/gui" >> $env:GITHUB_ENV
+
       - name: Configure
         shell: msys2 {0}
         env:
@@ -87,6 +97,7 @@ jobs:
             -DSUNSHINE_BUILD_MAT_CAPTURE=OFF \
             -DSUNSHINE_RTX_HDR=OFF \
             -DFETCH_GUI=OFF \
+            "-DGUI_DIR=$GUI_BUNDLE_DIR" \
             -DSUNSHINE_ASSETS_DIR=assets
 
       # The unit tests of the patches first: they are small and fail fast.
