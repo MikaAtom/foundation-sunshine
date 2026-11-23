@@ -3844,10 +3844,18 @@ namespace video {
 
     // Sessions on one display share its capture, which runs at the display's (or the fastest game's) rate. Pace this
     // session's encodes to its own frame rate so a 60 fps session on a 120 Hz capture does not encode every capture
-    // (src/video_session_pacing.h). Key frame requests, repeats and VRR behaviour are unchanged.
+    // (src/video_session_pacing.h). Pacing only engages while the capture is measured to run faster than the session:
+    // a session at or above the capture rate (solo, or the primary) never holds a frame. Key frame requests, repeats
+    // and VRR behaviour are unchanged.
+    //
+    // The pacer follows the frame rate the encoder was configured with (config), and only that: a dynamic FPS change
+    // (fps.set) does not reconfigure NVENC rate control (nvenc_base.cpp keeps the negotiated frame rate), so pacing
+    // the encodes to a lower rate alone would cut the delivered bitrate in proportion, and an encoder reinit rebuilds
+    // the pacer from config anyway. Retarget the pacer together with the encoder once FPS changes reconfigure it.
     session_frame_pacer_t session_pacer(config::video.video_session_fps_pacing ? config.get_effective_framerate() : 0.0);
     std::uint64_t paced_captures_skipped = 0;
     std::uint64_t paced_captures_held = 0;
+    bool session_pacing_engaged = false;
     if (session_pacer.enabled()) {
       BOOST_LOG(info) << "Session FPS pacing: encodes paced to "sv << config.get_effective_framerate()
                       << " fps when the shared capture runs faster"sv;
@@ -3908,9 +3916,7 @@ namespace video {
             break;
           }
           BOOST_LOG(info) << "Applying dynamic parameter change: type=" << (int) param->type;
-          if (param->valid && param->type == dynamic_param_type_e::FPS && config::video.video_session_fps_pacing) {
-            session_pacer.set_fps(param->value.float_value);
-          }
+          // An FPS change leaves the session pacer at the encoder's configured frame rate (see session_pacer above).
           session->set_dynamic_param(*param);
         }
       }
@@ -3956,6 +3962,13 @@ namespace video {
           if (session_pacer.enabled() && !frame->is_replay) {
             auto arrival = std::chrono::steady_clock::now();
             session_pacer.on_arrival(arrival);
+            if (session_pacer.capture_faster() != session_pacing_engaged) {
+              session_pacing_engaged = session_pacer.capture_faster();
+              BOOST_LOG(info) << "Session FPS pacing: shared capture at "sv
+                              << static_cast<int>(std::lround(session_pacer.capture_fps().value_or(0.0))) << " fps, session at "sv
+                              << config.get_effective_framerate() << " fps: pacing "sv
+                              << (session_pacing_engaged ? "engaged"sv : "off (session not slower than the capture)"sv);
+            }
             if (!requested_idr_frame && !session_pacer.due(arrival)) {
               // Too early for this session's next slot: hold the capture. A newer capture replaces it (the slot
               // encodes the freshest picture), and one that is due ends the wait. A key frame request, shutdown or
@@ -4059,8 +4072,11 @@ namespace video {
 
       session->request_normal_frame();
       last_encode_time = std::chrono::steady_clock::now();
-      // The slot is taken when the frame was accepted, not when its encode finished: encode time must not push the grid.
-      session_pacer.on_encoded(pace_point.value_or(last_encode_time), frame_held);
+      // Only a fresh capture takes a slot: a repeat or replay must not delay the first fresh frame after a hitch. The
+      // slot is taken when the frame was accepted, not when its encode finished: encode time must not push the grid.
+      if (session_frame_pacer_t::takes_slot(has_new_frame, replayed_frame) && pace_point) {
+        session_pacer.on_encoded(*pace_point, frame_held);
+      }
       perf::record_encode_submission(config.perf_session_id, !has_new_frame || replayed_frame);
     }
   }
