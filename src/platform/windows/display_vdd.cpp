@@ -15,8 +15,11 @@
 
 #include "display.h"
 #include "misc.h"
+#include "display_device/windows_utils.h"
 #include "src/config.h"
+#include "src/display_device/display_device.h"
 #include "src/display_device/vdd_ioctl.h"
+#include "src/globals.h"
 #include "src/main.h"
 #include "vdd_frame_channel.h"
 
@@ -1387,11 +1390,77 @@ namespace platf::dxgi {
     return {};
   }
 
+  enum class vdd_output_match_e {
+    zako, /**< The selected output is a ZakoHDR virtual display. */
+    not_zako, /**< The selected output is verifiably not a ZakoHDR virtual display. */
+    unknown /**< The display configuration could not settle it; keep the producer discovery. */
+  };
+
+  /**
+   * @brief Whether the DXGI output display_base_t selected is a ZakoHDR virtual display.
+   *
+   * The output's GDI name (`\\.\DISPLAYn`) is compared with the source names CCD
+   * reports for every active ZakoHDR device. Anything that cannot be verified
+   * (no output name, CCD unavailable while locked or before logon, an RDP
+   * session, an active ZakoHDR device without a source name) stays `unknown`, so the
+   * bounded producer discovery keeps its previous behavior there.
+   */
+  static vdd_output_match_e
+  selected_output_vdd_match(const std::string &output_name) {
+    if (output_name.empty()) {
+      return vdd_output_match_e::unknown;
+    }
+    if (!is_running_as_system_user && display_device::w_utils::is_current_session_rdp()) {
+      return vdd_output_match_e::unknown;
+    }
+
+    const auto devices = display_device::enum_available_devices_checked();
+    if (!devices) {
+      return vdd_output_match_e::unknown;
+    }
+
+    // The selected output is attached to the desktop, so it has an active CCD
+    // path; an inactive ZakoHDR device cannot be it. An active one whose source
+    // name could not be read cannot be ruled out.
+    bool zako_name_unreadable = false;
+    for (const auto &[device_id, device] : *devices) {
+      if (device.friendly_name != ZAKO_NAME || device.device_state == display_device::device_state_e::inactive) {
+        continue;
+      }
+      if (device.display_name.empty()) {
+        zako_name_unreadable = true;
+        continue;
+      }
+      if (_stricmp(device.display_name.c_str(), output_name.c_str()) == 0) {
+        return vdd_output_match_e::zako;
+      }
+    }
+
+    return zako_name_unreadable ? vdd_output_match_e::unknown : vdd_output_match_e::not_zako;
+  }
+
   int
   display_vdd_vram_t::init(const ::video::config_t &config, const std::string &display_name) {
     if (display_base_t::init(config, display_name)) {
       BOOST_LOG(error) << "[vdd] display_base_t::init failed for "sv << display_name;
       return -1;
+    }
+
+    // Direct capture only exists for ZakoHDR outputs. On a physical display no
+    // producer can ever match, so skip the discovery wait and let DDX take it.
+    const auto selected_output = captured_display_name();
+    switch (selected_output_vdd_match(selected_output)) {
+      case vdd_output_match_e::not_zako:
+        BOOST_LOG(info) << "[vdd] selected output is not ZakoHDR; falling back to DDX immediately ("sv
+                        << selected_output << ")"sv;
+        return -1;
+      case vdd_output_match_e::zako:
+        BOOST_LOG(debug) << "[vdd] selected output "sv << selected_output << " is ZakoHDR"sv;
+        break;
+      case vdd_output_match_e::unknown:
+        BOOST_LOG(debug) << "[vdd] could not verify whether output "sv << selected_output
+                         << " is ZakoHDR; probing VDD producers"sv;
+        break;
     }
 
     // Try to identify which VDD monitor backs this DXGI output by matching

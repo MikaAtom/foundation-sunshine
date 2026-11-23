@@ -1369,7 +1369,7 @@ namespace platf {
       }
 
       if (type == "vdd") {
-        BOOST_LOG(warning) << "[vdd] direct capture initialization failed; trying DDX capture for the selected VDD output"sv;
+        BOOST_LOG(warning) << "[vdd] direct capture is not available for the selected output; trying DDX capture"sv;
       }
     }
 
