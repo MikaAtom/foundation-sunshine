@@ -222,6 +222,12 @@ target_link_libraries(nvenc_session_profile_unit_tests PRIVATE gtest_main sunshi
 set_target_properties(nvenc_session_profile_unit_tests PROPERTIES CXX_STANDARD 23)
 add_test(NAME nvenc_session_profile_unit_tests COMMAND nvenc_session_profile_unit_tests)
 
+add_executable(video_session_pacing_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_video_session_pacing.cpp)
+target_include_directories(video_session_pacing_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(video_session_pacing_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
+set_target_properties(video_session_pacing_unit_tests PROPERTIES CXX_STANDARD 23)
+add_test(NAME video_session_pacing_unit_tests COMMAND video_session_pacing_unit_tests)
+
 add_executable(video_pacing_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_video_pacing.cpp)
 target_include_directories(video_pacing_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
 target_link_libraries(video_pacing_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)

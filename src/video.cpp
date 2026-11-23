@@ -55,6 +55,7 @@ extern "C" {
 #include "video_hdr_metadata.h"
 #include "video_idle_policy.h"
 #include "video_probe.h"
+#include "video_session_pacing.h"
 
 #ifdef _WIN32
   #include "nvenc/win/nvenc_dynamic_factory.h"
@@ -3814,6 +3815,23 @@ namespace video {
     // A frame that takes this long is a hang worth a report (crash/crash.h); the wait for the next capture is bounded by the frame time
     crash::watched_thread_t crash_watch("video-encode", 15000);
 
+    // Sessions on one display share its capture, which runs at the display's (or the fastest game's) rate. Pace this
+    // session's encodes to its own frame rate so a 60 fps session on a 120 Hz capture does not encode every capture
+    // (src/video_session_pacing.h). Key frame requests, repeats and VRR behaviour are unchanged.
+    session_frame_pacer_t session_pacer(config::video.video_session_fps_pacing ? config.get_effective_framerate() : 0.0);
+    std::uint64_t paced_captures_skipped = 0;
+    std::uint64_t paced_captures_held = 0;
+    if (session_pacer.enabled()) {
+      BOOST_LOG(info) << "Session FPS pacing: encodes paced to "sv << config.get_effective_framerate()
+                      << " fps when the shared capture runs faster"sv;
+    }
+    auto log_pacing_summary = util::fail_guard([&]() {
+      if (session_pacer.enabled() && (paced_captures_skipped != 0 || paced_captures_held != 0)) {
+        BOOST_LOG(info) << "Session FPS pacing: "sv << paced_captures_skipped << " captures skipped, "sv
+                        << paced_captures_held << " encodes waited for their slot"sv;
+      }
+    });
+
     while (true) {
       crash::busy_scope_t crash_busy(crash_watch.slot);
       // Break out of the encoding loop if any of the following are true:
@@ -3863,6 +3881,9 @@ namespace video {
             break;
           }
           BOOST_LOG(info) << "Applying dynamic parameter change: type=" << (int) param->type;
+          if (param->valid && param->type == dynamic_param_type_e::FPS && config::video.video_session_fps_pacing) {
+            session_pacer.set_fps(param->value.float_value);
+          }
           session->set_dynamic_param(*param);
         }
       }
@@ -3898,11 +3919,47 @@ namespace video {
       bool has_new_frame = false;
       bool replayed_frame = false;
       bool frame_preconverted = false;
+      bool frame_held = false;
+      std::optional<std::chrono::steady_clock::time_point> pace_point;
 
       // Encode at a minimum FPS to avoid image quality issues with static content
       // When variable_refresh_rate is enabled, only encode when we have a new frame
       if (!requested_idr_frame || images->peek()) {
         if (auto frame = pop_image_interruptible(effective_frame_time, input_activity_boost_policy.useful && !input_boost_active)) {
+          if (session_pacer.enabled() && !frame->is_replay) {
+            auto arrival = std::chrono::steady_clock::now();
+            session_pacer.on_arrival(arrival);
+            if (!requested_idr_frame && !session_pacer.due(arrival)) {
+              // Too early for this session's next slot: hold the capture. A newer capture replaces it (the slot
+              // encodes the freshest picture), and one that is due ends the wait. A key frame request, shutdown or
+              // reinit ends it as well; the held capture is then encoded at once.
+              frame_held = true;
+              ++paced_captures_held;
+              while (true) {
+                const auto now = std::chrono::steady_clock::now();
+                const auto release = session_pacer.release_time(arrival);
+                if (now >= release) break;
+                if (shutdown_event->peek() || reinit_event.peek() || idr_events->peek() || !images->running()) break;
+                auto newer = pop_image_interruptible(release - now, false);
+                if (amf_output_failed) break;
+                if (!newer) continue;
+                ++paced_captures_skipped;
+                frame = std::move(newer);
+                if (frame->is_replay) {
+                  frame_held = false;
+                  break;
+                }
+                arrival = std::chrono::steady_clock::now();
+                session_pacer.on_arrival(arrival);
+                if (session_pacer.due(arrival)) {
+                  frame_held = false;
+                  --paced_captures_held;
+                  break;
+                }
+              }
+            }
+          }
+          pace_point = std::chrono::steady_clock::now();
           auto &img = frame->image;
           frame_preconverted = preconverted_image && img == preconverted_image;
           replayed_frame = frame->is_replay;
@@ -3975,6 +4032,8 @@ namespace video {
 
       session->request_normal_frame();
       last_encode_time = std::chrono::steady_clock::now();
+      // The slot is taken when the frame was accepted, not when its encode finished: encode time must not push the grid.
+      session_pacer.on_encoded(pace_point.value_or(last_encode_time), frame_held);
       perf::record_encode_submission(config.perf_session_id, !has_new_frame || replayed_frame);
     }
   }
