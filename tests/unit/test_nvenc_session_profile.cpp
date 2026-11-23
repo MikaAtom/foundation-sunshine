@@ -193,3 +193,28 @@ TEST(NvencFrameBudget, Primary4K60KeepsP4) {
   EXPECT_FALSE(verdict.clamped);
   EXPECT_EQ(verdict.effective_preset, 4);
 }
+
+// L2: nvenc_secondary_twopass accepts the usual spellings and never falls back to the heavier quarter_res.
+TEST(NvencSecondaryTwoPass, AcceptsOffAsDisabled) {
+  bool valid = false;
+  EXPECT_EQ(nvenc::parse_secondary_two_pass("off", &valid), nvenc::nvenc_two_pass::disabled);
+  EXPECT_TRUE(valid);
+  EXPECT_EQ(nvenc::parse_secondary_two_pass("disabled", &valid), nvenc::nvenc_two_pass::disabled);
+  EXPECT_TRUE(valid);
+  EXPECT_EQ(nvenc::parse_secondary_two_pass(" Quarter_Res ", &valid), nvenc::nvenc_two_pass::quarter_resolution);
+  EXPECT_TRUE(valid);
+  EXPECT_EQ(nvenc::parse_secondary_two_pass("full_res", &valid), nvenc::nvenc_two_pass::full_resolution);
+  EXPECT_TRUE(valid);
+}
+
+TEST(NvencSecondaryTwoPass, InvalidFallsBackToDisabled) {
+  bool valid = true;
+  EXPECT_EQ(nvenc::parse_secondary_two_pass("quater_res", &valid), nvenc::nvenc_two_pass::disabled);
+  EXPECT_FALSE(valid);
+  valid = true;
+  EXPECT_EQ(nvenc::parse_secondary_two_pass("", &valid), nvenc::nvenc_two_pass::disabled);
+  EXPECT_FALSE(valid);
+  EXPECT_EQ(nvenc::parse_secondary_two_pass("2"), nvenc::nvenc_two_pass::disabled);
+  EXPECT_FALSE(nvenc::parse_two_pass_setting("bogus"));
+  EXPECT_EQ(nvenc::parse_two_pass_setting("none"), nvenc::nvenc_two_pass::disabled);
+}

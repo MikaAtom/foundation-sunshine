@@ -1257,7 +1257,20 @@ namespace config {
     // sessions, and per-mode preset overrides that bypass the frame budget guard.
     int_between_f(vars, "nvenc_secondary_max_pixels", video.nv.secondary_max_pixels, { 0, 7680 * 4320 * 4 });
     int_between_f(vars, "nvenc_secondary_preset", video.nv.secondary_preset, { 1, 7 });
-    generic_f(vars, "nvenc_secondary_twopass", video.nv.secondary_two_pass, nv::twopass_from_view);
+    {
+      // An invalid value falls back to disabled with a warning: the secondary profile exists to be lighter, so a typo
+      // must never select the heavier quarter_res (nv::twopass_from_view's fallback for nvenc_twopass).
+      std::string secondary_two_pass;
+      string_f(vars, "nvenc_secondary_twopass", secondary_two_pass);
+      if (!secondary_two_pass.empty()) {
+        bool valid = false;
+        video.nv.secondary_two_pass = nvenc::parse_secondary_two_pass(secondary_two_pass, &valid);
+        if (!valid) {
+          BOOST_LOG(warning) << "config: unknown nvenc_secondary_twopass value ["sv << secondary_two_pass
+                             << "], using disabled"sv;
+        }
+      }
+    }
     bool_f(vars, "nvenc_secondary_spatial_aq", video.nv.secondary_spatial_aq);
     {
       std::string preset_override;

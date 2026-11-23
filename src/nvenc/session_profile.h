@@ -11,6 +11,7 @@
  */
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,21 @@ namespace nvenc {
    */
   std::vector<nvenc_preset_override_rule>
   parse_preset_overrides(std::string_view text, std::vector<std::string> *errors = nullptr);
+
+  /**
+   * @brief Parse a two-pass setting: `disabled` (also `off`, `none`), `quarter_res` (`quarter`) or `full_res`
+   *        (`full`), any case, surrounding spaces ignored. Anything else is nullopt.
+   */
+  std::optional<nvenc_two_pass>
+  parse_two_pass_setting(std::string_view text);
+
+  /**
+   * @brief Parse `nvenc_secondary_twopass`. An invalid value falls back to `disabled`, the lighter setting the
+   *        secondary profile exists for, never to the heavier `quarter_res`.
+   * @param valid Set to whether `text` was a valid setting.
+   */
+  nvenc_two_pass
+  parse_secondary_two_pass(std::string_view text, bool *valid = nullptr);
 
   /**
    * @brief Resolve the session profile for an encode of `width`x`height` at `fps` and apply it to `config`.

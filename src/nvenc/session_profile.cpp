@@ -157,6 +157,18 @@ namespace nvenc {
     return nullptr;
   }
 
+  std::optional<nvenc_two_pass>
+  parse_two_pass_setting(std::string_view text) {
+    return parse_two_pass(text);
+  }
+
+  nvenc_two_pass
+  parse_secondary_two_pass(std::string_view text, bool *valid) {
+    const auto parsed = parse_two_pass(text);
+    if (valid) *valid = parsed.has_value();
+    return parsed.value_or(nvenc_two_pass::disabled);
+  }
+
   nvenc_session_profile
   apply_session_profile(nvenc_config &config, int width, int height, double fps) {
     config.session_profile = nvenc_session_profile::primary;
