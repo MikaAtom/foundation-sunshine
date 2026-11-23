@@ -148,7 +148,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifact
-          cp build/sunshine.exe artifact/
+          # Stripped like the release package (CPACK_STRIP_FILES); the unstripped binary keeps the symbols for crash analysis.
+          strip --strip-all -o artifact/sunshine.exe build/sunshine.exe
+          mkdir -p artifact/unstripped
+          cp build/sunshine.exe artifact/unstripped/sunshine.exe
           objdump -p build/sunshine.exe | sed -n 's/^\s*DLL Name: //p' | sort -fu > artifact/sunshine-imports.txt
           : > artifact/bundled-dlls.txt
           while read -r dll; do
@@ -159,7 +162,7 @@ jobs:
           git rev-parse HEAD > artifact/commit.txt
           {
             echo "### sunshine.exe"
-            echo "- size: $(stat -c %s artifact/sunshine.exe) bytes"
+            echo "- size: $(stat -c %s artifact/sunshine.exe) bytes stripped, $(stat -c %s artifact/unstripped/sunshine.exe) unstripped"
             echo "- commit: $(cat artifact/commit.txt)"
             echo "- imports outside the system/UCRT list: ${non_system:-none}"
             echo "- DLLs packaged from the build tree: $(tr '\n' ' ' < artifact/bundled-dlls.txt)"
