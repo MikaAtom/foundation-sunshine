@@ -141,6 +141,7 @@ namespace config {
     bool dynamic_resolution_follow_display;  // If true, follow mid-stream host display resolution changes and notify client via extension; if false, keep initial stream resolution and let scaler handle changes (compatible with legacy clients like PSVita Moonlight that don't implement the extension)
     int video_pacing_threshold;  // Minimum encoded frame size in bytes for UDP pacing; 0 disables the additional pacing path
     bool video_session_fps_pacing;  // Pace each session's encoder to its own frame rate when the shared capture runs faster
+    bool video_pacing_lan_exempt;  // Skip video frame pacing for LAN peers (private, link-local, loopback or same-subnet)
   };
 
   struct audio_t {

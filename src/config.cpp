@@ -530,6 +530,7 @@ namespace config {
     true,  // dynamic_resolution_follow_display (default: on; matches existing behavior. Set false for legacy clients like PSVita Moonlight.)
     64 * 1024,  // video_pacing_threshold (protect small-queue paths from large frame bursts)
     true,  // video_session_fps_pacing (a 60 fps session on a faster shared capture encodes 60 fps)
+    false,  // video_pacing_lan_exempt (pace LAN peers too, as before)
   };
 
   audio_t audio {
@@ -1475,6 +1476,7 @@ namespace config {
     bool_f(vars, "dynamic_resolution_follow_display", video.dynamic_resolution_follow_display);
     int_between_f(vars, "video_pacing_threshold", video.video_pacing_threshold, { 0, 16 * 1024 * 1024 });
     bool_f(vars, "video_session_fps_pacing", video.video_session_fps_pacing);
+    bool_f(vars, "video_pacing_lan_exempt", video.video_pacing_lan_exempt);
     bool_f(vars, "vdd_keep_enabled", video.vdd_keep_enabled);
     bool_f(vars, "vdd_headless_create", video.vdd_headless_create_enabled);
     bool_f(vars, "vdd_reuse", video.vdd_reuse);

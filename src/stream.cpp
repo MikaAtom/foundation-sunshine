@@ -79,6 +79,7 @@ extern "C" {
 #include "streaming/display_recovery.h"
 #include "streaming/dynamic_param_protocol.h"
 #include "streaming/fec.h"
+#include "streaming/lan_peer.h"
 #include "streaming/measured_bitrate.h"
 #include "streaming/perf_recorder.h"
 #include "streaming/session_join_stage.h"
@@ -572,7 +573,6 @@ namespace stream {
     message_queue_queue_t message_queue_queue;
 
     std::thread recv_thread;
-    std::thread video_thread;
     std::thread audio_thread;
     std::thread control_thread;
     std::thread mic_thread;
@@ -636,6 +636,9 @@ namespace stream {
 
     std::thread audioThread;
     std::thread videoThread;
+    // Sends this session's encoded video (videoSendThread): one per session, so a session whose frames take long to
+    // pace or send never delays another session's frames.
+    std::thread videoSendThread;
 
     std::chrono::steady_clock::time_point pingTimeout;
 
@@ -676,6 +679,8 @@ namespace stream {
       safe::mail_raw_t::event_t<bool> idr_events;
       safe::mail_raw_t::event_t<std::pair<int64_t, int64_t>> invalidate_ref_frames_events;
       safe::mail_raw_t::event_t<video::dynamic_param_t> dynamic_param_change_events;  // 新增：动态参数调整事件
+      // Encoded frames of this session (mail::video_session_packets on the session's mail), from the encoder to videoSendThread.
+      safe::mail_raw_t::queue_t<video::packet_t> packets;
 
       std::unique_ptr<platf::deinit_t> qos;
       std::atomic<endpoint_refresh_ptr> endpoint_refresh { nullptr };
@@ -3679,10 +3684,40 @@ namespace stream {
     session->measured_bitrate.add_bytes(bytes, now > 0 ? static_cast<std::uint64_t>(now) : 0);
   }
 
+  /// Whether `peer` is on the host's LAN for `video_pacing_lan_exempt` (src/streaming/lan_peer.h).
+  static bool
+  is_lan_video_peer(boost::asio::ip::address peer, boost::asio::ip::address local) {
+    peer = net::normalize_address(peer);
+    local = net::normalize_address(local);
+    if (peer.is_v4()) {
+      return streaming::is_lan_ipv4_peer(peer.to_v4().to_uint(), local.is_v4() && !local.is_unspecified() ? local.to_v4().to_uint() : 0);
+    }
+    const auto to_array = [](const boost::asio::ip::address_v6 &address) {
+      const auto bytes = address.to_bytes();
+      streaming::ipv6_bytes_t array {};
+      std::copy(bytes.begin(), bytes.end(), array.begin());
+      return array;
+    };
+    const auto peer_array = to_array(peer.to_v6());
+    if (!local.is_v6() || local.is_unspecified()) {
+      return streaming::is_lan_ipv6_peer(peer_array, nullptr);
+    }
+    const auto local_array = to_array(local.to_v6());
+    return streaming::is_lan_ipv6_peer(peer_array, &local_array);
+  }
+
+  /**
+   * @brief Sends one session's encoded video. Started by session::start() next to the encoder thread and joined by
+   *        session::join() after it: the encoder stops first, then the session's packet queue is stopped, which ends
+   *        the pop() below. Each session paces its own frames (its own video_pacer_t), so a large frame of one session
+   *        no longer holds back the frames of the others, and a full queue only drops that session's frames.
+   *        All sessions send on the shared video socket; concurrent sends on one UDP socket are safe.
+   */
   void
-  videoBroadcastThread(udp::socket &sock) {
+  videoSendThread(session_t *session) {
     auto shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
-    auto packets = mail::man->queue<video::packet_t>(mail::video_packets);
+    auto packets = session->video.packets;
+    auto &sock = session->broadcast_ref->video_sock;
     auto video_epoch = std::chrono::steady_clock::now();
 
     // Video traffic is sent on this thread
@@ -3698,11 +3733,19 @@ namespace stream {
 
     auto timer = platf::create_high_precision_timer();
     if (!timer || !*timer) {
-      BOOST_LOG(error) << "Failed to create timer, aborting video broadcast thread";
-      return;
+      // Pacing needs the timer; without it frames are sent unpaced rather than not at all.
+      BOOST_LOG(error) << "Failed to create timer, video of session "sv << session->launch_session_id << " is sent without pacing"sv;
+      timer.reset();
     }
 
     streaming::video_pacer_t video_pacer;
+
+    // video_pacing_lan_exempt: no frame pacing for a peer on the host's LAN. The peer address is fixed for the session
+    // (an endpoint refresh only changes the port).
+    const bool lan_pacing_exempt = config::video.video_pacing_lan_exempt &&
+                                   is_lan_video_peer(session->video.peer.address(), session->localAddress);
+    BOOST_LOG(info) << "Video send thread started for session "sv << session->launch_session_id
+                    << (lan_pacing_exempt ? " (LAN peer: frame pacing off)"sv : ""sv);
 
     crash::watched_thread_t crash_watch("video-broadcast", 20000);
 
@@ -3717,14 +3760,13 @@ namespace stream {
 
       frame_network_latency_logger.first_point_now();
 
-      auto session = live_sessions.snapshot(packet->channel_data);
-      if (!session || session->lifecycle.state() != session::state_e::RUNNING) {
-        BOOST_LOG(debug) << "Dropping a video packet of a session that has ended"sv;
+      if (session->lifecycle.state() != session::state_e::RUNNING) {
+        BOOST_LOG(debug) << "Dropping a video packet of a session that is not running"sv;
         continue;
       }
       session->last_video_activity_ms.store(steady_now_ms(), std::memory_order_relaxed);
       {
-        // the queue is shared by all video sessions: a clear is counted for the session whose packet is handled next (exact with one stream, which is the usual case)
+        // the queue belongs to this session: every clear is this session's
         const auto [clears, dropped] = packets->clear_stats();
         if (clears != seen_queue_clears) {
           telemetry::hooks::count(session->launch_session_id, telemetry::hooks::counter_e::queue_flushes, clears - seen_queue_clears);
@@ -3941,8 +3983,9 @@ namespace stream {
         const auto pacing = video_pacer.begin_frame(
           now,
           packets->peek(),
-          streaming::should_pace_video_frame(
-            packet->is_idr(), encoded_bytes, static_cast<std::size_t>(std::max(0, config::video.video_pacing_threshold))),
+          timer && !lan_pacing_exempt &&
+            streaming::should_pace_video_frame(
+              packet->is_idr(), encoded_bytes, static_cast<std::size_t>(std::max(0, config::video.video_pacing_threshold))),
           streaming::video_pacing_rate_bps(measured_kbps, configured_kbps),
           wire_bytes,
           frame_interval);
@@ -4060,7 +4103,7 @@ namespace stream {
               if (dropped_packets) telemetry::hooks::count(session->launch_session_id, telemetry::hooks::counter_e::send_would_block_packets, dropped_packets);
               frame_sent_packets += sent_packets;
               if (sent_packets != 0) {
-                note_measured_send(session.get(), static_cast<std::uint64_t>(shards.prefixsize + shards.blocksize) * sent_packets);
+                note_measured_send(session, static_cast<std::uint64_t>(shards.prefixsize + shards.blocksize) * sent_packets);
                 if (!session->first_video_packet_logged.exchange(true)) {
                   BOOST_LOG(info) << "First video packet sent: frame "sv << packet->frame_index()
                                   << (packet->is_idr() ? " (key frame)"sv : ""sv)
@@ -4114,7 +4157,8 @@ namespace stream {
       }
     }
 
-    shutdown_event->raise(true);
+    // The queue of one session ended; the broadcast (other sessions, audio, control) goes on.
+    BOOST_LOG(debug) << "Video send thread ended for session "sv << session->launch_session_id;
   }
 
   void
@@ -4384,7 +4428,6 @@ namespace stream {
 
     ctx.message_queue_queue = std::make_shared<message_queue_queue_t::element_type>(30);
 
-    ctx.video_thread = std::thread { videoBroadcastThread, std::ref(ctx.video_sock) };
     ctx.audio_thread = std::thread { audioBroadcastThread, std::ref(ctx.audio_sock) };
     ctx.control_thread = std::thread { controlBroadcastThread, &ctx.control_server };
 
@@ -4400,11 +4443,10 @@ namespace stream {
 
     broadcast_shutdown_event->raise(true);
 
-    auto video_packets = mail::man->queue<video::packet_t>(mail::video_packets);
     auto audio_packets = mail::man->queue<audio::packet_t>(mail::audio_packets);
 
-    // Minimize delay stopping video/audio threads
-    video_packets->stop();
+    // Minimize delay stopping the audio thread. Video is sent by per-session threads that session::join() has already
+    // joined: the broadcast ends only when the last session released its reference.
     audio_packets->stop();
 
     ctx.message_queue_queue->stop();
@@ -4420,13 +4462,10 @@ namespace stream {
       BOOST_LOG(debug) << "Microphone socket closed and encryption context securely cleared";
     }
 
-    video_packets.reset();
     audio_packets.reset();
 
     BOOST_LOG(debug) << "Waiting for main listening thread to end..."sv;
     ctx.recv_thread.join();
-    BOOST_LOG(debug) << "Waiting for main video thread to end..."sv;
-    ctx.video_thread.join();
     BOOST_LOG(debug) << "Waiting for main audio thread to end..."sv;
     ctx.audio_thread.join();
 #ifdef _WIN32
@@ -4862,6 +4901,16 @@ namespace stream {
       if (!session.control_only) {
         BOOST_LOG(debug) << "Waiting for video to end..."sv;
         session.videoThread.join();
+        // The encoder has returned, so nothing raises to the session's packet queue any more (a stopped queue drops
+        // late raises). Stopping it ends the send thread's pop(); a frame being paced ends within one frame interval
+        // and a send checks the session state per batch.
+        BOOST_LOG(debug) << "Waiting for video send to end..."sv;
+        if (session.video.packets) {
+          session.video.packets->stop();
+        }
+        if (session.videoSendThread.joinable()) {
+          session.videoSendThread.join();
+        }
         BOOST_LOG(debug) << "Waiting for audio to end..."sv;
         enter(streaming::join_stage_e::audio_thread);
         session.audioThread.join();
@@ -5091,6 +5140,10 @@ namespace stream {
       // 仅控制流会话不启动视频/音频线程
       if (!session.control_only) {
         session.broadcast_session_id = live_sessions.add(session.shared_from_this());
+        // The session holds its packet queue for its whole life, so the encoder (video::capture looks the queue up on
+        // the session's mail) and the send thread share it. The send thread starts first: it only waits on the queue.
+        session.video.packets = session.mail->queue<video::packet_t>(mail::video_session_packets);
+        session.videoSendThread = std::thread { videoSendThread, &session };
         session.audioThread = std::thread { audioThread, &session };
         session.videoThread = std::thread { videoThread, &session };
       }

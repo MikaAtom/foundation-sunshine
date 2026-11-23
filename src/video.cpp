@@ -3734,7 +3734,8 @@ namespace video {
     }
 
     auto shutdown_event = mail->event<bool>(mail::shutdown);
-    auto packets = mail::man->queue<packet_t>(mail::video_packets);
+    // The session's own packet queue: its send thread (stream.cpp) paces and sends this session's frames only.
+    auto packets = mail->queue<packet_t>(mail::video_session_packets);
     auto idr_events = mail->event<bool>(mail::idr);
     auto invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
     auto dynamic_param_events_ptr = dynamic_param_events.value_or(mail::man->event<dynamic_param_t>(mail::dynamic_param_change));
@@ -4733,7 +4734,7 @@ namespace video {
         BOOST_LOG(info) << "[PyroWaveSession] rate-control budget frame rate="
                         << pyrowave_frame_rate_num << '/' << pyrowave_frame_rate_den
                         << " fps (negotiated)";
-        // videoBroadcastThread inserts a 32-byte video packet header into an
+        // videoSendThread (stream.cpp) inserts a 32-byte video packet header into an
         // outer payload whose budget is packetsize + 16 bytes. Keep each
         // PyroWave wire packet inside exactly one outer RTP payload so that
         // the client can recover a missing inner block before frame copy.
@@ -4956,7 +4957,7 @@ namespace video {
       ref->encode_session_ctx_queue.raise(sync_session_ctx_t {
         &join_event,
         mail->event<bool>(mail::shutdown),
-        mail::man->queue<packet_t>(mail::video_packets),
+        mail->queue<packet_t>(mail::video_session_packets),
         std::move(idr_events),
         mail->event<hdr_info_t>(mail::hdr),
         mail->event<input::touch_port_t>(mail::touch_port),

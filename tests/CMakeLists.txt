@@ -228,6 +228,12 @@ target_link_libraries(video_session_pacing_unit_tests PRIVATE gtest_main sunshin
 set_target_properties(video_session_pacing_unit_tests PROPERTIES CXX_STANDARD 23)
 add_test(NAME video_session_pacing_unit_tests COMMAND video_session_pacing_unit_tests)
 
+add_executable(lan_peer_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_lan_peer.cpp)
+target_include_directories(lan_peer_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(lan_peer_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
+set_target_properties(lan_peer_unit_tests PROPERTIES CXX_STANDARD 23)
+add_test(NAME lan_peer_unit_tests COMMAND lan_peer_unit_tests)
+
 add_executable(video_pacing_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_video_pacing.cpp)
 target_include_directories(video_pacing_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
 target_link_libraries(video_pacing_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)

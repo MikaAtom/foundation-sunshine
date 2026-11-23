@@ -72,6 +72,7 @@ namespace mail {
   MAIL(dynamic_param_change);
   MAIL(input_activity);
   MAIL(resolution_change);
+  MAIL(video_session_packets);  ///< Encoded video of one session, from its encoder to its send thread (stream.cpp)
 #undef MAIL
 
 }  // namespace mail
