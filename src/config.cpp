@@ -22,6 +22,7 @@
 #include <boost/property_tree/ptree.hpp>
 
 #include "config.h"
+#include "config_startup_log.h"
 #include "entry_handler.h"
 #include "file_handler.h"
 #include "globals.h"
@@ -63,6 +64,9 @@ namespace config {
   namespace {
     std::mutex config_file_mutex;
     std::unordered_map<std::string, std::string> command_line_config_overrides;
+    // video_pacing_lan_cidrs entries rejected by the last parse. config::parse runs before
+    // logging::init, so log_video_pacing_lan_rules reports them once the log file is open.
+    std::vector<std::string> video_pacing_lan_cidr_errors;
 
     std::optional<std::string>
     read_config_file_contents() {
@@ -1495,21 +1499,9 @@ namespace config {
     {
       std::string lan_cidrs;
       string_f(vars, "video_pacing_lan_cidrs", lan_cidrs);
-      std::vector<std::string> errors;
-      video.video_pacing_lan_cidrs = streaming::parse_cidr_list(lan_cidrs, &errors);
-      for (const auto &error : errors) {
-        BOOST_LOG(warning) << "config: ignoring video_pacing_lan_cidrs entry ["sv << error << "], expected an IPv4/IPv6 CIDR such as 192.168.1.0/24"sv;
-      }
-      if (video.video_pacing_lan_exempt) {
-        std::string networks;
-        for (const auto &cidr : video.video_pacing_lan_cidrs) {
-          if (!networks.empty()) networks += ", "sv;
-          networks += streaming::format_cidr(cidr);
-        }
-        BOOST_LOG(info) << "config: video_pacing_lan_exempt: unpaced peers are "sv
-                        << (networks.empty() ? "loopback, private (RFC 1918, ULA except Tailscale) and link-local addresses"s :
-                                               "loopback and "s + networks);
-      }
+      video_pacing_lan_cidr_errors.clear();
+      video.video_pacing_lan_cidrs = streaming::parse_cidr_list(lan_cidrs, &video_pacing_lan_cidr_errors);
+      // Logged by log_video_pacing_lan_rules after logging::init.
     }
     bool_f(vars, "vdd_keep_enabled", video.vdd_keep_enabled);
     bool_f(vars, "vdd_headless_create", video.vdd_headless_create_enabled);
@@ -1861,6 +1853,25 @@ namespace config {
         std::cout << "Warning: Unrecognized configurable option ["sv << var << ']' << std::endl;
       }
     }
+  }
+
+  void
+  log_video_pacing_lan_rules() {
+    for (const auto &error : video_pacing_lan_cidr_errors) {
+      BOOST_LOG(warning) << "config: ignoring video_pacing_lan_cidrs entry ["sv << error << "], expected an IPv4/IPv6 CIDR such as 192.168.1.0/24"sv;
+    }
+    if (!video.video_pacing_lan_exempt) {
+      return;
+    }
+
+    std::string networks;
+    for (const auto &cidr : video.video_pacing_lan_cidrs) {
+      if (!networks.empty()) networks += ", "sv;
+      networks += streaming::format_cidr(cidr);
+    }
+    BOOST_LOG(info) << "config: video_pacing_lan_exempt: unpaced peers are "sv
+                    << (networks.empty() ? "loopback, private (RFC 1918, ULA except Tailscale) and link-local addresses"s :
+                                           "loopback and "s + networks);
   }
 
   int

@@ -20,6 +20,7 @@
 // local includes
 #include "build_info.h"
 #include "client_fingerprint.h"
+#include "config_startup_log.h"
 #include "confighttp.h"
 #include "crash/crash.h"
 #include "crash/crash_context.h"
@@ -441,6 +442,8 @@ main(int argc, char *argv[]) {
   // if anything is logged prior to this point, it will appear in stdout, but not in the log viewer in the UI
   // the version should be printed to the log before anything else
   BOOST_LOG(info) << build_info::product_name() << " version: " << build_info::version();
+  // config::parse ran before the log file was open; log what it decided about frame pacing here.
+  config::log_video_pacing_lan_rules();
 
   // Usage statistics, error counts and stream quality (docs/privacy_telemetry.md). Each kind is sent only while its own choice is on; nothing here can fail the start.
   telemetry::start();
