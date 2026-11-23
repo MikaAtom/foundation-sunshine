@@ -762,6 +762,31 @@ if (WIN32)
     add_test(NAME amf_rate_control_unit_tests COMMAND amf_rate_control_unit_tests)
 endif ()
 
+# make_parsed_config on its own: the display intent and the no_operation
+# resolution/refresh-rate handling for physical and virtual displays. The
+# config-runtime stubs provide the loggers and the VDD names it references.
+add_executable(display_parsed_config_unit_tests
+        ${CMAKE_SOURCE_DIR}/tests/unit/config_runtime_stubs.cpp
+        ${CMAKE_SOURCE_DIR}/tests/unit/test_display_parsed_config.cpp
+        ${CMAKE_SOURCE_DIR}/src/display_device/parsed_config.cpp
+        ${CMAKE_SOURCE_DIR}/src/display_device/to_string.cpp)
+target_include_directories(display_parsed_config_unit_tests PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_BINARY_DIR}")
+target_link_libraries(display_parsed_config_unit_tests PRIVATE gtest_main nlohmann_json::nlohmann_json
+        sunshine_project_options sunshine_coverage
+        sunshine::host_headers sunshine::tls
+        Boost::boost Boost::log Boost::filesystem Boost::property_tree Boost::asio Boost::beast Boost::regex
+        Boost::format Boost::process)
+set_target_properties(display_parsed_config_unit_tests PROPERTIES CXX_STANDARD 23)
+target_compile_definitions(display_parsed_config_unit_tests PRIVATE ${SUNSHINE_DEFINITIONS})
+if (WIN32)
+    set_target_properties(display_parsed_config_unit_tests PROPERTIES LINK_SEARCH_START_STATIC 1)
+    target_include_directories(display_parsed_config_unit_tests SYSTEM PRIVATE "${CMAKE_BINARY_DIR}/amf_include")
+    target_link_libraries(display_parsed_config_unit_tests PRIVATE ws2_32)
+endif ()
+add_test(NAME display_parsed_config_unit_tests COMMAND display_parsed_config_unit_tests)
+
 # The configuration-upgrade suite runs on its own so the global defaults it
 # compares against are the ones a start-up has before any settings file is read.
 add_executable(config_upgrade_unit_tests
@@ -1652,6 +1677,7 @@ list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/usbip/external_readonly_
         ${CMAKE_SOURCE_DIR}/tests/unit/test_config_overrides.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_config_runtime.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_config_upgrade.cpp
+        ${CMAKE_SOURCE_DIR}/tests/unit/test_display_parsed_config.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/config_runtime_stubs.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_current_capture_target.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_default_apps.cpp

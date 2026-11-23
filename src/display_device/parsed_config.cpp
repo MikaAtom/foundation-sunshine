@@ -278,6 +278,43 @@ namespace display_device {
     }
 
     /**
+     * @brief Give a virtual display the client's mode when the host keeps display modes unchanged.
+     *
+     * `resolution_change = no_operation` / `refresh_rate_change = no_operation`
+     * exist to protect physical displays. A virtual display is created for the
+     * stream, so keeping "its current mode" only means the stream gets whatever
+     * mode the driver last had; it should adopt the mode the client asked for.
+     * Values are only filled for an option that is `no_operation`, with the same
+     * representation parse_resolution_option / parse_refresh_rate_option use for
+     * `automatic`. Physical displays never reach this function.
+     *
+     * @param config User's video related configuration.
+     * @param session Session information.
+     * @param parsed_config A reference to a config object that will be modified.
+     */
+    void
+    adopt_session_mode_for_vdd(const config::video_t &config, const rtsp_stream::launch_session_t &session, parsed_config_t &parsed_config) {
+      const auto resolution_option { static_cast<parsed_config_t::resolution_change_e>(config.resolution_change) };
+      if (resolution_option == parsed_config_t::resolution_change_e::no_operation && !parsed_config.resolution &&
+          session.width > 0 && session.height > 0 && session.width <= 16384 && session.height <= 16384) {
+        parsed_config.resolution = resolution_t {
+          static_cast<unsigned int>(session.width),
+          static_cast<unsigned int>(session.height)
+        };
+        BOOST_LOG(info) << "resolution_change is no_operation; the virtual display adopts the client's resolution "sv
+                        << to_string(*parsed_config.resolution);
+      }
+
+      const auto refresh_rate_option { static_cast<parsed_config_t::refresh_rate_change_e>(config.refresh_rate_change) };
+      if (refresh_rate_option == parsed_config_t::refresh_rate_change_e::no_operation && !parsed_config.refresh_rate &&
+          session.fps > 0) {
+        parsed_config.refresh_rate = refresh_rate_t { static_cast<unsigned int>(session.fps), 1 };
+        BOOST_LOG(info) << "refresh_rate_change is no_operation; the virtual display adopts the client's refresh rate "sv
+                        << to_string(*parsed_config.refresh_rate);
+      }
+    }
+
+    /**
      * @brief Parse HDR option from the user configuration and the session information.
      * @param config User's video related configuration.
      * @param session Session information.
@@ -565,6 +602,11 @@ namespace display_device {
          !parse_refresh_rate_option(config, session, parsed_config))) {
       // 任何一步失败都返回空值
       return boost::none;
+    }
+
+    // no_operation protects physical displays only; a virtual display follows the client.
+    if (!resume_mode_invalid && intent.target == display_intent_t::target_e::vdd) {
+      adopt_session_mode_for_vdd(config, session, parsed_config);
     }
 
     // 记录解析后的配置信息

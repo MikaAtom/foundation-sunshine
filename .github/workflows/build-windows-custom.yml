@@ -111,13 +111,13 @@ jobs:
           CCACHE_DEPEND: '1'
         run: |
           ninja -C build nvenc_session_profile_unit_tests video_session_pacing_unit_tests lan_peer_unit_tests \
-            video_pacing_unit_tests video_idle_policy_unit_tests
+            video_pacing_unit_tests video_idle_policy_unit_tests display_parsed_config_unit_tests
 
       - name: Run unit tests
         shell: msys2 {0}
         run: |
           ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 \
-            -R '^(nvenc_session_profile|video_session_pacing|lan_peer|video_pacing|video_idle_policy)_unit_tests$' \
+            -R '^(nvenc_session_profile|video_session_pacing|lan_peer|video_pacing|video_idle_policy|display_parsed_config)_unit_tests$' \
             --output-junit "$GITHUB_WORKSPACE/ctest.xml"
 
       - name: Build sunshine.exe
