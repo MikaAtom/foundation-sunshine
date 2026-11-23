@@ -445,11 +445,22 @@ namespace platf::dxgi {
         const auto encoder_acquire_key = img.encoder_acquire_key;
         const auto encoder_release_key = img.encoder_release_key;
         const bool borrowed_vdd_frame = img.borrowed_vdd_frame;
-        const DWORD encoder_acquire_timeout = borrowed_vdd_frame ? vdd_borrow_encoder_acquire_timeout_ms : INFINITE;
+        // A borrowed VDD texture whose slot was already returned to the producer (converted before: an encoder
+        // rebuild or a noise-reduction change re-converting the retained image) is the producer's storage again.
+        // Never wait for it: the producer owns its key 0 cycle. Take it only if it is idle right now, else keep the
+        // picture this session converted last.
+        const bool returned_vdd_slot = img.borrowed_vdd_texture && !borrowed_vdd_frame;
+        const DWORD encoder_acquire_timeout = borrowed_vdd_frame ? vdd_borrow_encoder_acquire_timeout_ms :
+                                              returned_vdd_slot  ? 0 :
+                                                                   INFINITE;
         const auto acquire_start = vram_timing_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
         auto status = img_ctx.encoder_mutex->AcquireSync(encoder_acquire_key, encoder_acquire_timeout);
         if (vram_timing_enabled) {
           cpu_acquire_timing.add(elapsed_ms(std::chrono::steady_clock::now() - acquire_start));
+        }
+        if (returned_vdd_slot && status == WAIT_TIMEOUT) {
+          BOOST_LOG(debug) << "[vdd] returned borrowed slot is busy; keeping the last converted picture"sv;
+          return 0;
         }
         if (status != S_OK) {
           if (borrowed_vdd_frame && status == WAIT_TIMEOUT) {

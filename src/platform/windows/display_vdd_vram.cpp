@@ -56,7 +56,31 @@ namespace platf::dxgi {
                      << " deferred_frames="sv << vdd_borrow_deferred_frames
                      << " returned_deferred="sv << vdd_borrow_returned_deferred_frames
                      << " inflight="sv << vdd_borrow_inflight_frames->load(std::memory_order_relaxed) << "/"sv << vdd_borrow_max_inflight_frames
-                     << " inflight_limit_frames="sv << vdd_borrow_inflight_limit_frames;
+                     << " inflight_limit_frames="sv << vdd_borrow_inflight_limit_frames
+                     << " consumers="sv << vdd_capture_consumers
+                     << " shared_capture_frames="sv << vdd_borrow_shared_capture_frames;
+  }
+
+  void
+  display_vdd_vram_t::set_capture_consumers(std::size_t consumers) {
+    const bool was_shared = vdd_capture_consumers > 1;
+    const bool shared = consumers > 1;
+    vdd_capture_consumers = consumers;
+    if (shared == was_shared) {
+      return;
+    }
+    if (shared) {
+      // A borrowed slot is returned to the producer by the first session that converts it, so it cannot be shared:
+      // copy each frame into the capture pool instead (one same-GPU VRAM copy) while sessions share this capture.
+      // The last frame may have been a borrowed slot the first session has already returned; a joining session cannot
+      // use it, so have the next idle timeout send the last published picture again (as a copy) if nothing new comes.
+      dup.resend_last_frame_when_idle();
+      BOOST_LOG(info) << "[vdd] "sv << consumers << " sessions share this capture: zero-copy borrowed frames off, "sv
+                      << "frames are copied into the capture pool"sv;
+    }
+    else {
+      BOOST_LOG(info) << "[vdd] one session on this capture: zero-copy borrowed frames on"sv;
+    }
   }
 
   capture_e
@@ -360,6 +384,11 @@ namespace platf::dxgi {
 
       // A borrowed producer texture cannot be modified in place.
       if (cursor_overlay_required) {
+        return borrow_fallback();
+      }
+      // Nor shared: the first session to convert it returns the slot (set_capture_consumers()).
+      if (vdd_capture_consumers > 1) {
+        ++vdd_borrow_shared_capture_frames;
         return borrow_fallback();
       }
       if (!vdd_borrow_deferred_images.empty()) {

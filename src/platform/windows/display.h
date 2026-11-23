@@ -703,6 +703,16 @@ namespace platf::dxgi {
     release_frame();
 
     /**
+     * @brief Make the next idle timeout deliver the last published picture again, as after an attach (next_frame()
+     *        takes the current slot under key 0 once, when the producer publishes nothing new). Used when a session
+     *        joins a capture whose last frame was a borrowed slot the first session has already returned.
+     */
+    void
+    resend_last_frame_when_idle() {
+      m_acquiredFrame = false;
+    }
+
+    /**
      * @brief One snapshot of the producer-published hardware cursor state.
      * Mirrors the layout of `CursorSharedMetadata` in ZakoVDD's Driver.cpp.
      * `shape_buffer` is owned by the snapshot (copied out of SHM).
@@ -881,6 +891,10 @@ namespace platf::dxgi {
     UINT64 vdd_borrow_returned_deferred_frames = 0;
     std::shared_ptr<std::atomic<UINT64>> vdd_borrow_inflight_frames {std::make_shared<std::atomic<UINT64>>(0)};
     UINT64 vdd_borrow_inflight_limit_frames = 0;
+    UINT64 vdd_borrow_shared_capture_frames = 0;
+    // Sessions receiving this capture (set_capture_consumers, capture thread only). Borrowed producer slots are handed
+    // out only while it is at most 1: a borrowed slot is returned by the first session that converts it.
+    std::size_t vdd_capture_consumers = 1;
     UINT64 vdd_last_replaced_unread = 0;
     UINT64 vdd_last_dropped_consumer_held = 0;
     UINT64 vdd_last_dropped_acquire_failures = 0;
@@ -897,6 +911,8 @@ namespace platf::dxgi {
     snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor_visible) override;
     capture_e
     release_snapshot() override;
+    void
+    set_capture_consumers(std::size_t consumers) override;
 
     // Override HDR queries to use producer-reported metadata from
     // SharedFrameMetadata, instead of querying DXGI on the virtual output

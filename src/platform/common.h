@@ -772,6 +772,18 @@ namespace platf {
       return {};
     }
 
+    /**
+     * @brief Tell the backend how many sessions receive its captured frames. Called on the capture thread (from the
+     *        push callback and after the display is created), before the next snapshot.
+     *
+     * A backend that can hand a session its source storage directly (the ZakoVDD borrowed producer slot, whose
+     * img_t::frame_desc.borrowed is set) may do so only while one session consumes the capture: the first session to
+     * convert returns the slot to the producer. With more sessions it copies each frame into an image of its own.
+     */
+    virtual void
+    set_capture_consumers(std::size_t consumers) {
+    }
+
     display_t() noexcept:
         offset_x { 0 },
         offset_y { 0 },

@@ -2123,6 +2123,13 @@ namespace video {
       return true;
     };
 
+    // Keep the display told how many sessions receive its frames: a backend that lends a session its source storage
+    // (frame_desc.borrowed, the ZakoVDD producer slot) does so only while there is one (platf::display_t).
+    auto publish_capture_consumers = [&]() {
+      if (disp) disp->set_capture_consumers(capture_ctxs.size());
+    };
+    publish_capture_consumers();
+
     std::vector<std::optional<std::chrono::steady_clock::time_point>> imgs_used_timestamps;
     const std::chrono::seconds trim_timeot = 3s;
     auto trim_imgs = [&]() {
@@ -2224,6 +2231,7 @@ namespace video {
       bool artificial_reinit = false;
 
       auto push_captured_image_callback = [&](std::shared_ptr<platf::img_t> &&img, bool frame_captured) -> bool {
+        const auto consumers_before_cleanup = capture_ctxs.size();
         KITTY_WHILE_LOOP(auto capture_ctx = std::begin(capture_ctxs), capture_ctx != std::end(capture_ctxs), {
           if (!capture_ctx->images->running()) {
             capture_ctx = capture_ctxs.erase(capture_ctx);
@@ -2232,6 +2240,9 @@ namespace video {
           }
           ++capture_ctx;
         })
+        if (capture_ctxs.size() != consumers_before_cleanup) {
+          publish_capture_consumers();
+        }
 
         if (!capture_ctx_queue->running()) {
           return false;
@@ -2244,13 +2255,27 @@ namespace video {
 
         // 先接入新会话，再分发本次真实画面。若本次只是捕获超时，则给新会话
         // 补发上一张真实画面，保证它与现有会话看到同一个活动显示器内容。
-        if (!append_pending_capture_contexts(frame_captured ? std::shared_ptr<platf::img_t> {} : latest_captured_img)) {
+        // A borrowed frame (frame_desc.borrowed) is never handed to a second session: its storage is the producer's
+        // slot, which the session that converts it returns. A joining session gets the next frame instead, which the
+        // backend copies now that the capture is shared (set_capture_consumers), and is re-sent when idle.
+        const auto attached_before = capture_ctxs.size();
+        const bool latest_is_borrowed = latest_captured_img && latest_captured_img->frame_desc.borrowed;
+        if (!append_pending_capture_contexts(frame_captured || latest_is_borrowed ? std::shared_ptr<platf::img_t> {} : latest_captured_img)) {
           return false;
+        }
+        if (capture_ctxs.size() != attached_before) {
+          publish_capture_consumers();
         }
 
         if (frame_captured) {
           latest_captured_img = img;
+          // Captured while at most one session was attached (the backend lends a slot only then), so the session
+          // that was attached first, if any, receives it; sessions that joined in this callback wait for the next.
+          const bool exclusive = img && img->frame_desc.borrowed;
           for (auto &capture_ctx : capture_ctxs) {
+            if (exclusive && &capture_ctx != &capture_ctxs.front()) {
+              break;
+            }
             if (perf::frame_rate_collection_epoch()) {
               perf::record_capture_frame(capture_ctx.config.perf_session_id, disp->frame_rate_source());
             }
@@ -2367,6 +2392,7 @@ namespace video {
           }
 
           display_wp = disp;
+          publish_capture_consumers();
 
           force_system_capture.store(false, std::memory_order_release);
 
@@ -4366,10 +4392,19 @@ namespace video {
 
       synced_sessions.emplace_back(std::move(*synced_session));
     }
+    // A backend that lends its source storage (frame_desc.borrowed) does so only while one session consumes it.
+    disp->set_capture_consumers(synced_sessions.size());
 
     auto ec = platf::capture_e::ok;
     while (encode_session_ctx_queue.running()) {
       auto push_captured_image_callback = [&](std::shared_ptr<platf::img_t> &&img, bool frame_captured) -> bool {
+        const auto consumers_before = synced_sessions.size();
+        // A borrowed frame is converted by one session only: converting it returns the slot to its producer.
+        const bool exclusive_frame = frame_captured && img && img->frame_desc.borrowed;
+        bool exclusive_frame_taken = false;
+        auto publish_consumers = util::fail_guard([&]() {
+          if (synced_sessions.size() != consumers_before) disp->set_capture_consumers(synced_sessions.size());
+        });
         while (encode_session_ctx_queue.peek()) {
           auto encode_session_ctx = encode_session_ctx_queue.pop();
           if (!encode_session_ctx) {
@@ -4444,7 +4479,9 @@ namespace video {
             pipeline_trace->convert_begin = std::chrono::steady_clock::now();
           }
 
-          if ((frame_captured || nr_change_pending) && !frame_preconverted && img && pos->session->convert(*img)) {
+          const bool session_frame_captured = frame_captured && !(exclusive_frame && exclusive_frame_taken);
+          exclusive_frame_taken = exclusive_frame_taken || session_frame_captured;
+          if ((session_frame_captured || nr_change_pending) && !frame_preconverted && img && pos->session->convert(*img)) {
             BOOST_LOG(error) << "Could not convert image"sv;
             ctx->shutdown_event->raise(true);
 
