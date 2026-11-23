@@ -1,0 +1,164 @@
+name: Build Windows (custom)
+
+# Lean Windows x64 build of the host (sunshine.exe) and the unit tests that cover the multi-stream patches, with the same
+# MSYS2 UCRT64 Clang/LLD/Ninja toolchain as main.yml (./.github/actions/windows-toolchain, pinned packages). No Web UI,
+# installer, GUI download, docs or MAT capture: the result is a drop-in sunshine.exe for an installed release.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/multi-stream-perf
+
+permissions:
+  contents: read
+
+concurrency:
+  group: '${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: true
+
+env:
+  TOOLCHAIN: clang
+
+jobs:
+  build:
+    name: Windows x64 (clang)
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - name: Keep LF line endings
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Submodules
+        shell: bash
+        run: scripts/ci/init-submodules.sh windows
+
+      - name: Toolchain
+        uses: ./.github/actions/windows-toolchain
+        with:
+          toolchain: clang
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ github.workspace }}\.ccache
+          key: ccache-custom-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-custom-${{ github.ref_name }}-
+            ccache-custom-
+
+      - name: Configure
+        shell: msys2 {0}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CCACHE_DIR: ${{ github.workspace }}\.ccache
+          CCACHE_MAXSIZE: 3G
+          CCACHE_COMPILERCHECK: content
+          CCACHE_SLOPPINESS: pch_defines,time_macros
+          SUNSHINE_BUILD_COMMIT: ${{ github.sha }}
+          SUNSHINE_BUILD_BRANCH: ${{ github.ref_name }}
+          SUNSHINE_BUILD_CHANNEL: dev
+          SUNSHINE_BUILD_BUILDER: ci
+          SUNSHINE_BUILD_CI_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ccache --zero-stats
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
+          cmake \
+            -B build \
+            -G Ninja \
+            -S . \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
+            -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
+            -DSUNSHINE_PRECOMPILED_HEADERS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DBUILD_WEB_UI=OFF \
+            -DBUILD_DOCS=OFF \
+            -DBUILD_TESTS=ON \
+            -DDRIVER_DEPS_REQUIRED=OFF \
+            -DSUNSHINE_BUILD_MAT_CAPTURE=OFF \
+            -DSUNSHINE_RTX_HDR=OFF \
+            -DFETCH_GUI=OFF \
+            -DSUNSHINE_ASSETS_DIR=assets
+
+      # The unit tests of the patches first: they are small and fail fast.
+      - name: Build unit tests
+        shell: msys2 {0}
+        env:
+          CCACHE_DIR: ${{ github.workspace }}\.ccache
+          CCACHE_MAXSIZE: 3G
+          CCACHE_COMPILERCHECK: content
+          CCACHE_SLOPPINESS: pch_defines,time_macros
+          CCACHE_DEPEND: '1'
+        run: |
+          ninja -C build nvenc_session_profile_unit_tests video_session_pacing_unit_tests lan_peer_unit_tests \
+            video_pacing_unit_tests video_idle_policy_unit_tests
+
+      - name: Run unit tests
+        shell: msys2 {0}
+        run: |
+          ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 \
+            -R '^(nvenc_session_profile|video_session_pacing|lan_peer|video_pacing|video_idle_policy)_unit_tests$' \
+            --output-junit "$GITHUB_WORKSPACE/ctest.xml"
+
+      - name: Build sunshine.exe
+        id: build
+        shell: msys2 {0}
+        env:
+          CCACHE_DIR: ${{ github.workspace }}\.ccache
+          CCACHE_MAXSIZE: 3G
+          CCACHE_COMPILERCHECK: content
+          CCACHE_SLOPPINESS: pch_defines,time_macros
+          CCACHE_DEPEND: '1'
+        run: |
+          ninja -C build sunshine
+          ccache --show-stats
+
+      # Save after a failed compile too: the next run only compiles what is left.
+      - name: Save compiler cache
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ github.workspace }}\.ccache
+          key: ccache-custom-${{ github.ref_name }}-${{ github.run_id }}
+
+      # The official release ships sunshine.exe statically linked (system and UCRT DLLs only). List what this build
+      # imports so a drop-in replacement can be checked; any import found in the build tree is packaged next to it.
+      - name: Collect artifact
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p artifact
+          cp build/sunshine.exe artifact/
+          objdump -p build/sunshine.exe | sed -n 's/^\s*DLL Name: //p' | sort -fu > artifact/sunshine-imports.txt
+          : > artifact/bundled-dlls.txt
+          while read -r dll; do
+            found="$(find build -iname "$dll" -print -quit || true)"
+            if [[ -n "$found" ]]; then cp "$found" artifact/; echo "$dll" >> artifact/bundled-dlls.txt; fi
+          done < artifact/sunshine-imports.txt
+          non_system="$(grep -viE '^(api-ms-win-|ext-ms-win-)|^(kernel32|user32|advapi32|ws2_32|mswsock|iphlpapi|bcrypt|crypt32|d3d11|dxgi|d3dcompiler_47|oleaut32|ole32|wtsapi32|avrt|dwmapi|hid|ntdll|pdh|secur32|setupapi|shell32|shlwapi|userenv|wevtapi|winhttp|wlanapi|wldap32|powrprof|gdi32|winmm|version|dbghelp|comctl32|comdlg32|netapi32|rpcrt4|mf|mfplat|mfreadwrite|mfuuid|d3d12|dxcore|cfgmgr32|ncrypt|dnsapi|imm32|uxtheme|winspool\.drv|propsys|ksuser|msvcrt|ucrtbase|normaliz|wintrust|newdev|bthprops\.cpl|d2d1|dwrite|windowscodecs|vulkan-1|nvcuda|opengl32|psapi|sspicli|credui|mpr|wininet|urlmon|dxva2|evr|xinput1_4|setupapi)\.dll$' artifact/sunshine-imports.txt || true)"
+          git rev-parse HEAD > artifact/commit.txt
+          {
+            echo "### sunshine.exe"
+            echo "- size: $(stat -c %s artifact/sunshine.exe) bytes"
+            echo "- commit: $(cat artifact/commit.txt)"
+            echo "- imports outside the system/UCRT list: ${non_system:-none}"
+            echo "- DLLs packaged from the build tree: $(tr '\n' ' ' < artifact/bundled-dlls.txt)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          cp "$GITHUB_WORKSPACE/ctest.xml" artifact/ 2>/dev/null || true
+
+      - name: Upload sunshine.exe
+        uses: actions/upload-artifact@v7
+        with:
+          name: sunshine-windows-x64-${{ github.sha }}
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 30
