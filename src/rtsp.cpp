@@ -2192,7 +2192,16 @@ namespace rtsp_stream {
     // 10-bit SDR: the client signals SDR (dynamicRangeMode 0) even when it negotiated a 10-bit
     // format, so the bit depth is the host's choice. Only HEVC/AV1 carry 10-bit in this protocol,
     // and only when the probe found a 10-bit encode mode (active_*_mode 3). PyroWave keeps its own path.
-    if (config::video.sdr_10bit && config.monitor.dynamicRange == 0 &&
+    // The SDP carries no SDR Main10 capability, so 10-bit goes only to a client family known to
+    // decode it (moonlight-macos-enhanced, VideoToolbox). Other clients may show a blank picture.
+    const auto sdr10bit_client = [&session]() {
+      if (session.client_cert_uuid.empty()) {
+        return false;
+      }
+      const auto paired = nvhttp::find_paired_client(session.client_cert_uuid);
+      return paired && paired->family.family == client_family::family_e::moonlight_macos_enhanced;
+    };
+    if (config::video.sdr_10bit && config.monitor.dynamicRange == 0 && sdr10bit_client() &&
         ((config.monitor.videoFormat == 1 && video::active_hevc_mode >= 3) ||
           (config.monitor.videoFormat == 2 && video::active_av1_mode >= 3))) {
       config.monitor.sdr10bit = true;
