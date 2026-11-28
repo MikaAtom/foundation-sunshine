@@ -215,6 +215,9 @@ namespace video {
     // Local diagnostics only; never serialized into the media protocol.
     std::uint32_t perf_session_id = 0;
     bool pyrowave_dynamic_hdr_mapping = false;
+    // SDR session (dynamicRange == 0) encoded at 10 bits per channel: Rec. 709/601/2020 SDR colorimetry,
+    // Main10 (or AV1 10-bit) bitstream. Set in the RTSP ANNOUNCE from config::video.sdr_10bit.
+    bool sdr10bit = false;
     std::shared_ptr<streaming::bitrate_budget_t> bitrate_budget;
     std::shared_ptr<streaming::capture_target_t> capture_target;
 

@@ -101,7 +101,7 @@ namespace video {
 
     switch (config.dynamicRange) {
       case 0:
-        colorspace.bit_depth = 8;
+        colorspace.bit_depth = config.sdr10bit ? 10 : 8;
         break;
 
       case 1:  // HDR PQ

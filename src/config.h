@@ -142,6 +142,7 @@ namespace config {
     bool dynamic_resolution_follow_display;  // If true, follow mid-stream host display resolution changes and notify client via extension; if false, keep initial stream resolution and let scaler handle changes (compatible with legacy clients like PSVita Moonlight that don't implement the extension)
     int video_pacing_threshold;  // Minimum encoded frame size in bytes for UDP pacing; 0 disables the additional pacing path
     bool video_session_fps_pacing;  // Pace each session's encoder to its own frame rate when the shared capture runs faster
+    bool sdr_10bit;  // Encode SDR HEVC/AV1 sessions at 10 bits per channel (Main10) to cut gradient banding
     bool video_pacing_lan_exempt;  // Skip video frame pacing for LAN peers (see video_pacing_lan_cidrs)
     // With video_pacing_lan_exempt: when not empty, only loopback and peers inside these networks are LAN (e.g.
     // 192.168.31.0/24, so a VPN peer in other private space stays paced); when empty, loopback, RFC 1918, ULA except

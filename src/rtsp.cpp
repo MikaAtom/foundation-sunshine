@@ -2189,6 +2189,16 @@ namespace rtsp_stream {
       return;
     }
 
+    // 10-bit SDR: the client signals SDR (dynamicRangeMode 0) even when it negotiated a 10-bit
+    // format, so the bit depth is the host's choice. Only HEVC/AV1 carry 10-bit in this protocol,
+    // and only when the probe found a 10-bit encode mode (active_*_mode 3). PyroWave keeps its own path.
+    if (config::video.sdr_10bit && config.monitor.dynamicRange == 0 &&
+        ((config.monitor.videoFormat == 1 && video::active_hevc_mode >= 3) ||
+          (config.monitor.videoFormat == 2 && video::active_av1_mode >= 3))) {
+      config.monitor.sdr10bit = true;
+      BOOST_LOG(info) << "SDR session encoded at 10-bit (sdr_10bit)"sv;
+    }
+
     // One-shot dynamic HDR selection (docs/dolby_vision_profile81.md §4). The
     // client's report arrived with this ANNOUNCE; the verdict rides back in
     // the response headers and config.monitor carries it to the encode path.

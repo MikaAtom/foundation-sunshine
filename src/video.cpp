@@ -2861,7 +2861,7 @@ namespace video {
       return nullptr;
     }
 
-    if (config.dynamicRange && !video_format[encoder_t::DYNAMIC_RANGE]) {
+    if ((config.dynamicRange || config.sdr10bit) && !video_format[encoder_t::DYNAMIC_RANGE]) {
       BOOST_LOG(error) << video_format.name << ": dynamic range not supported"sv;
       return nullptr;
     }
@@ -2921,7 +2921,7 @@ namespace video {
             ctx->profile = AV_PROFILE_HEVC_REXT;
           }
           else {
-            ctx->profile = config.dynamicRange ? AV_PROFILE_HEVC_MAIN_10 : AV_PROFILE_HEVC_MAIN;
+            ctx->profile = (config.dynamicRange || config.sdr10bit) ? AV_PROFILE_HEVC_MAIN_10 : AV_PROFILE_HEVC_MAIN;
           }
           break;
 
@@ -3075,11 +3075,13 @@ namespace video {
       for (auto &option : video_format.common_options) {
         handle_option(option);
       }
-      for (auto &option : (config.dynamicRange ? video_format.hdr_options : video_format.sdr_options)) {
+      // hdr_options select the 10-bit profile; a 10-bit SDR session needs them too.
+      const bool ten_bit = config.dynamicRange || config.sdr10bit;
+      for (auto &option : (ten_bit ? video_format.hdr_options : video_format.sdr_options)) {
         handle_option(option);
       }
       if (config.chromaSamplingType == 1) {
-        for (auto &option : (config.dynamicRange ? video_format.hdr444_options : video_format.sdr444_options)) {
+        for (auto &option : (ten_bit ? video_format.hdr444_options : video_format.sdr444_options)) {
           handle_option(option);
         }
       }

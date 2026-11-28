@@ -535,6 +535,7 @@ namespace config {
     true,  // dynamic_resolution_follow_display (default: on; matches existing behavior. Set false for legacy clients like PSVita Moonlight.)
     64 * 1024,  // video_pacing_threshold (protect small-queue paths from large frame bursts)
     true,  // video_session_fps_pacing (a 60 fps session on a faster shared capture encodes 60 fps)
+    false,  // sdr_10bit (SDR sessions stay 8-bit unless enabled)
     false,  // video_pacing_lan_exempt (pace LAN peers too, as before)
     {},  // video_pacing_lan_cidrs (empty: the private-range rule of src/streaming/lan_peer.h)
   };
@@ -1495,6 +1496,7 @@ namespace config {
     bool_f(vars, "dynamic_resolution_follow_display", video.dynamic_resolution_follow_display);
     int_between_f(vars, "video_pacing_threshold", video.video_pacing_threshold, { 0, 16 * 1024 * 1024 });
     bool_f(vars, "video_session_fps_pacing", video.video_session_fps_pacing);
+    bool_f(vars, "sdr_10bit", video.sdr_10bit);
     bool_f(vars, "video_pacing_lan_exempt", video.video_pacing_lan_exempt);
     {
       std::string lan_cidrs;
